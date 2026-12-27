@@ -1,0 +1,1358 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Solutions CaDe · Herramienta interna</title>
+<meta name="claude:search" content="Herramienta interna para cotizar muebles a medida: calcula despiece, planchas de melamina y MDF, marcas de huincha, herrajes y presupuesto en soles, y exporta el presupuesto a Excel.">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap">
+<style>
+  :root {
+    --bg: #050507;
+    --panel: rgba(15, 23, 42, 0.72);
+    --panel-soft: rgba(15, 23, 42, 0.48);
+    --cyan: #38bdf8;
+    --cyan-dim: rgba(56, 189, 248, 0.22);
+    --amber: #f59e0b;
+    --danger: #ef4444;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* Subtle animated cyan HUD grid background */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, rgba(56, 189, 248, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(56, 189, 248, 0.055) 1px, transparent 1px);
+    background-size: 36px 36px;
+    animation: gridDrift 28s linear infinite;
+  }
+
+  @keyframes gridDrift {
+    from { background-position: 0 0; }
+    to { background-position: 36px 36px; }
+  }
+
+  .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+
+  .glass {
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--cyan-dim);
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.06);
+  }
+
+  .glass-soft {
+    background: var(--panel-soft);
+    border: 1px solid rgba(56, 189, 248, 0.14);
+  }
+
+  .hud-btn {
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: #bae6fd;
+    transition: all 0.15s ease;
+    cursor: pointer;
+  }
+  .hud-btn:hover {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: var(--cyan);
+    color: #fff;
+  }
+  .hud-btn.active {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: var(--cyan);
+    color: #ffffff;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.32);
+  }
+
+  .amber-btn {
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
+    transition: all 0.15s ease;
+    cursor: pointer;
+  }
+  .amber-btn:hover {
+    background: rgba(245, 158, 11, 0.24);
+    color: #fff;
+  }
+
+  input[type="number"], input[type="text"], select, textarea {
+    background: rgba(2, 6, 23, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    outline: none;
+  }
+  input[type="number"]:focus, input[type="text"]:focus, select:focus, textarea:focus {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+  }
+
+  input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--cyan);
+    cursor: pointer;
+  }
+
+  /* Horizontal Studio Layout - safe inside iframes */
+  #app {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .studio-header {
+    width: 100%;
+    min-height: 54px;
+    padding: 8px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+
+  .studio-main {
+    width: 100%;
+    flex: 1 1 auto;
+    padding: 10px 12px 16px;
+  }
+
+  .studio-split {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .studio-sidebar {
+    width: 300px;
+    flex: 0 0 300px;
+    max-height: calc(100vh - 76px);
+    overflow-y: auto;
+  }
+  .studio-sidebar.collapsed {
+    display: none;
+  }
+
+  .studio-stage {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 460px;
+    height: calc(100vh - 76px);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .hud-svg-wrap {
+    flex: 1 1 auto;
+    min-height: 400px;
+    width: 100%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08), rgba(2, 6, 23, 0.92) 70%);
+    border: 1px solid rgba(56, 189, 248, 0.16);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  .hud-svg-wrap svg {
+    width: 100%;
+    height: 100%;
+    min-height: 400px;
+    display: block;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+  @media (max-width: 820px) and (orientation: portrait) {
+    .studio-split { flex-direction: column; }
+    .studio-sidebar { width: 100%; flex: 0 0 auto; max-height: none; }
+    .studio-stage { height: auto; min-height: 480px; }
+  }
+
+  @media print {
+    body { background: #fff !important; color: #111 !important; }
+    body::before, .no-print { display: none !important; }
+    .glass, .glass-soft { background: #fff !important; color: #111 !important; border: 1px solid #cbd5e1 !important; box-shadow: none !important; }
+    th, td, p, h1, h2, h3, span, figcaption { color: #111 !important; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+(() => {
+  /* =====================================================================
+   * 1. STATE & DEFAULTS (safe localStorage)
+   * ===================================================================== */
+  const STORAGE_KEY = 'muebles_dlc_hud_v3';
+  const DEF = {
+    tab: 'mueble',       // 'mueble' | 'marcas' | 'despiece' | 'corte' | 'presupuesto'
+    viewMode: 'frontal', // 'frontal' | '3d' | 'xray'
+    sidebarCollapsed: false,
+    rotX: 18,
+    rotY: -28,
+    W: 800,
+    H: 1800,
+    D: 350,
+    T: 18,
+    N: 4,
+    doors: 2,
+    drawers: 0,
+    drawerH: 180,
+    techo: 'fuera',      // 'fuera' | 'entre'
+    piso: 'entre',       // 'fuera' | 'entre'
+    setback: 20,
+    mdfBack: true,
+    lim: 800,
+    SW: 2440,
+    SH: 1830,
+    K: 3,
+    veta: true,
+    MW: 2440,
+    MH: 1220,
+    // Pricing (Peruvian Soles S/)
+    precioMel: 220,
+    precioMDF: 95,
+    precioCanto: 2.5,
+    precioBisagra: 8,
+    precioCorredera: 28,
+    precioTirador: 10,
+    manoObra: 250,
+    margenPct: 25,
+    incluirCostosWord: true,
+    // Project info
+    cliente: '',
+    proyecto: 'Repostero / Clóset a medida',
+    estado: 'cotizado',
+    notas: ''
+  };
+
+  let S = { ...DEF };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (saved && typeof saved === 'object') Object.assign(S, saved);
+  } catch (err) {
+    console.warn('localStorage no disponible:', err);
+  }
+
+  const save = () => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(S)); } catch (err) {}
+  };
+
+  const num = (x) => {
+    const v = parseFloat(x);
+    return Number.isFinite(v) ? Math.max(0, v) : 0;
+  };
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const mm = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  const soles = (v) => 'S/ ' + (Number(v) || 0).toFixed(2);
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  /* =====================================================================
+   * 2. GUILLOTINE PACKER WITH BOUNDED FIFO CACHE (Map, max 40 entries)
+   * ===================================================================== */
+  const PACK_CACHE_MAX = 40;
+  const packCache = new Map();
+
+  function tryPack(items, SW, SH, K, rot, fit, split) {
+    const sheets = [];
+    for (const p of items) {
+      let best = null;
+      const find = (s) => {
+        s.free.forEach((f, i) => {
+          const orients = rot ? [[p.L, p.A], [p.A, p.L]] : [[p.L, p.A]];
+          for (const [w, h] of orients) {
+            if (w > f.w || h > f.h) continue;
+            const sc = fit === 0
+              ? Math.min(f.w - w, f.h - h)
+              : fit === 1
+                ? (f.w * f.h - w * h)
+                : (f.y * 1e5 + f.x);
+            if (!best || sc < best.sc) best = { s, i, w, h, sc };
+          }
+        });
+      };
+      sheets.forEach(find);
+      if (!best) {
+        const s = { pieces: [], free: [{ x: 0, y: 0, w: SW, h: SH }] };
+        sheets.push(s);
+        find(s);
+      }
+      const { s, i, w, h } = best;
+      const f = s.free.splice(i, 1)[0];
+      s.pieces.push({ ...p, x: f.x, y: f.y, w, h });
+      const rw = f.w - w - K;
+      const rh = f.h - h - K;
+      const horiz = split === 0
+        ? (f.w - w < f.h - h)
+        : split === 1
+          ? (f.w - w >= f.h - h)
+          : (Math.max(0, rw) * h < w * Math.max(0, rh));
+      if (rw > 0) s.free.push({ x: f.x + w + K, y: f.y, w: rw, h: horiz ? h : f.h });
+      if (rh > 0) s.free.push({ x: f.x, y: f.y + h + K, w: horiz ? f.w : w, h: rh });
+    }
+    return sheets;
+  }
+
+  function pack(list, SW, SH, K, rot) {
+    const key = JSON.stringify([list.map(p => [p.nm, p.q, p.L, p.A]), SW, SH, K, rot]);
+    if (packCache.has(key)) return packCache.get(key);
+
+    const items = [];
+    const bad = [];
+    list.forEach(p => {
+      const ok = (p.L <= SW && p.A <= SH) || (rot && p.A <= SW && p.L <= SH);
+      if (!ok) bad.push(p.nm);
+      else for (let i = 0; i < p.q; i++) items.push(p);
+    });
+
+    if (!items.length) {
+      const empty = { sheets: [], bad };
+      if (packCache.size >= PACK_CACHE_MAX) packCache.delete(packCache.keys().next().value);
+      packCache.set(key, empty);
+      return empty;
+    }
+
+    const orders = [
+      (a, b) => b.L * b.A - a.L * a.A,
+      (a, b) => Math.max(b.L, b.A) - Math.max(a.L, a.A),
+      (a, b) => b.A - a.A || b.L - a.L,
+      (a, b) => b.L - a.L || b.A - a.A
+    ].map(fn => items.slice().sort(fn));
+
+    let win = null;
+    for (const o of orders) {
+      for (let f = 0; f < 3; f++) {
+        for (let sp = 0; sp < 3; sp++) {
+          const sh = tryPack(o, SW, SH, K, rot, f, sp);
+          const last = sh[sh.length - 1];
+          const usedLast = last ? last.pieces.reduce((t, q) => t + q.w * q.h, 0) : 0;
+          const sc = [sh.length, usedLast];
+          if (!win || sc[0] < win.sc[0] || (sc[0] === win.sc[0] && sc[1] < win.sc[1])) {
+            win = { sh, sc };
+          }
+        }
+      }
+    }
+
+    const sheets = win.sh.map((s, i) => ({
+      n: i + 1,
+      SW,
+      SH,
+      pieces: s.pieces,
+      waste: Math.round((1 - s.pieces.reduce((t, q) => t + q.w * q.h, 0) / (SW * SH || 1)) * 100),
+      rest: s.free.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0]
+    }));
+
+    const res = { sheets, bad };
+    if (packCache.size >= PACK_CACHE_MAX) {
+      packCache.delete(packCache.keys().next().value);
+    }
+    packCache.set(key, res);
+    return res;
+  }
+
+  /* =====================================================================
+   * 3. CORE CALCULATION (DESPIECE, MARCAS, CORTES, PRESUPUESTO)
+   * ===================================================================== */
+  function compute() {
+    const W = clamp(num(S.W), 250, 2400);
+    const H = clamp(num(S.H), 300, 2600);
+    const D = clamp(num(S.D), 150, 900);
+    const T = clamp(num(S.T), 12, 36);
+    const N = clamp(Math.floor(num(S.N)), 0, 12);
+    const doors = clamp(Math.floor(num(S.doors)), 0, 2);
+    const drawers = clamp(Math.floor(num(S.drawers)), 0, 6);
+    const drawerH = clamp(num(S.drawerH), 100, 350);
+    const setback = clamp(num(S.setback), 0, 100);
+    const fT = S.techo === 'fuera';
+    const fP = S.piso === 'fuera';
+
+    const desc = (fT ? T : 0) + (fP ? T : 0);
+    const lat = Math.max(10, H - desc);
+    const inner = Math.max(10, W - 2 * T);
+    const altoInt = Math.max(10, H - 2 * T);
+
+    const drawerTotalH = drawers > 0 ? drawers * drawerH : 0;
+    const shelfZoneH = Math.max(0, altoInt - drawerTotalH);
+    const gap = shelfZoneH > 0 ? (shelfZoneH - N * T) / (N + 1) : 0;
+
+    // Exact tape-measure marks from top surface of floor (y=0)
+    const marks = (gap > 0 && N > 0)
+      ? Array.from({ length: N }, (_, i) => {
+          const a = drawerTotalH + (i + 1) * gap + i * T;
+          return { n: i + 1, a, b: a + T };
+        })
+      : [];
+
+    // Configurable cut list
+    const list = [
+      { nm: 'Lateral', q: 2, L: lat, A: D, tc: '1 largo (frente)', g: T + ' mm', cantoMm: lat },
+      { nm: 'Techo', q: 1, L: fT ? W : inner, A: D, tc: '1 largo (frente)', g: T + ' mm', cantoMm: fT ? W : inner },
+      { nm: 'Piso', q: 1, L: fP ? W : inner, A: D, tc: '1 largo (frente)', g: T + ' mm', cantoMm: fP ? W : inner }
+    ];
+
+    if (N > 0) {
+      list.push({ nm: 'Repisa', q: N, L: inner, A: Math.max(50, D - setback), tc: '1 largo (frente)', g: T + ' mm', cantoMm: inner });
+    }
+
+    if (doors === 1) {
+      const pL = Math.max(100, H - 4);
+      const pA = Math.max(100, W - 4);
+      list.push({ nm: 'Puerta', q: 1, L: pL, A: pA, tc: '4 lados', g: T + ' mm', cantoMm: 2 * (pL + pA) });
+    } else if (doors === 2) {
+      const pL = Math.max(100, H - 4);
+      const pA = Math.max(80, W / 2 - 3);
+      list.push({ nm: 'Puerta', q: 2, L: pL, A: pA, tc: '4 lados', g: T + ' mm', cantoMm: 2 * (pL + pA) });
+    }
+
+    if (drawers > 0) {
+      const fL = Math.max(100, W - 4);
+      const fA = Math.max(80, drawerH - 3);
+      const boxD = Math.max(120, D - 50);
+      const boxH = Math.max(60, drawerH - 40);
+      const boxW = Math.max(80, inner - 26);
+      list.push({ nm: 'Frente cajón', q: drawers, L: fL, A: fA, tc: '4 lados', g: T + ' mm', cantoMm: 2 * (fL + fA) });
+      list.push({ nm: 'Lateral cajón', q: drawers * 2, L: boxD, A: boxH, tc: '1 largo', g: T + ' mm', cantoMm: boxD });
+      list.push({ nm: 'Frente/Tras. cajón', q: drawers * 2, L: boxW, A: boxH, tc: '1 largo', g: T + ' mm', cantoMm: boxW });
+      if (S.mdfBack) {
+        list.push({ nm: 'Fondo cajón MDF', q: drawers, L: boxW, A: boxD, tc: 'Sin canto', g: 'MDF', cantoMm: 0 });
+      }
+    }
+
+    if (S.mdfBack) {
+      list.push({ nm: 'Fondo MDF', q: 1, L: H, A: W, tc: 'Sin canto', g: 'MDF', cantoMm: 0 });
+    }
+
+    const m = pack(list.filter(p => p.g !== 'MDF'), num(S.SW) || 2440, num(S.SH) || 1830, num(S.K), !S.veta);
+    const f = pack(list.filter(p => p.g === 'MDF'), num(S.MW) || 2440, num(S.MH) || 1220, num(S.K), true);
+
+    // Hardware & Budget (S/)
+    const cantoMetros = list.reduce((sum, p) => sum + (p.cantoMm * p.q) / 1000, 0);
+    const bisagrasPerDoor = H >= 1600 ? 4 : H >= 1000 ? 3 : 2;
+    const bisagras = doors * bisagrasPerDoor;
+    const correderas = drawers;
+    const tiradores = doors + drawers;
+
+    const costoMel = m.sheets.length * num(S.precioMel);
+    const costoMDF = f.sheets.length * num(S.precioMDF);
+    const costoCanto = cantoMetros * num(S.precioCanto);
+    const costoBisagras = bisagras * num(S.precioBisagra);
+    const costoCorr = correderas * num(S.precioCorredera);
+    const costoTir = tiradores * num(S.precioTirador);
+    const costoHerrajes = costoBisagras + costoCorr + costoTir;
+    const subtotalMateriales = costoMel + costoMDF + costoCanto + costoHerrajes;
+    const base = subtotalMateriales + num(S.manoObra);
+    const precioFinal = base * (1 + num(S.margenPct) / 100);
+
+    const pandeoBad = N > 0 && inner > num(S.lim);
+
+    return {
+      W, H, D, T, N, doors, drawers, drawerH, drawerTotalH, setback, fT, fP, desc, lat, inner, altoInt,
+      shelfZoneH, gap, marks, list, m, f, pandeoBad,
+      cantoMetros, bisagras, correderas, tiradores,
+      costoMel, costoMDF, costoCanto, costoBisagras, costoCorr, costoTir, costoHerrajes, subtotalMateriales, precioFinal
+    };
+  }
+
+  /* =====================================================================
+   * 4. INTERACTIVE HUD SVG RENDERERS (FRONTAL, 3D, X-RAY)
+   * ===================================================================== */
+  function renderHUD(c) {
+    if (S.viewMode === '3d') return render3DHUD(c);
+    const isXray = S.viewMode === 'xray';
+
+    const vw = 760, vh = 480;
+    const padX = 110, padY = 58;
+    const scale = Math.min((vw - padX * 2) / (c.W || 1), (vh - padY * 2) / (c.H || 1));
+    const w = c.W * scale;
+    const h = c.H * scale;
+    const x0 = (vw - w) / 2;
+    const y0 = (vh - h) / 2;
+    const t = Math.max(5, c.T * scale);
+
+    const stroke = isXray ? '#38bdf8' : '#7dd3fc';
+    const fillMain = isXray ? 'rgba(56,189,248,0.06)' : 'rgba(30,41,59,0.88)';
+    const fillAccent = isXray ? 'rgba(245,158,11,0.12)' : 'rgba(56,189,248,0.22)';
+
+    const latY = y0 + (c.fT ? t : 0);
+    const latH = h - (c.fT ? t : 0) - (c.fP ? t : 0);
+    const techoX = c.fT ? x0 : x0 + t;
+    const techoW = c.fT ? w : w - 2 * t;
+    const pisoX = c.fP ? x0 : x0 + t;
+    const pisoW = c.fP ? w : w - 2 * t;
+
+    let shelvesSvg = '';
+    c.marks.forEach(q => {
+      const sy = y0 + h - t - q.b * scale;
+      const sh = Math.max(4, c.T * scale);
+      const col = c.pandeoBad ? '#ef4444' : stroke;
+      const fill = c.pandeoBad ? 'rgba(239,68,68,0.28)' : 'rgba(56,189,248,0.18)';
+      shelvesSvg += `
+        <rect x="${x0 + t}" y="${sy}" width="${Math.max(4, w - 2 * t)}" height="${sh}" fill="${fill}" stroke="${col}" stroke-width="${c.pandeoBad ? 2 : 1.2}" />
+        <text x="${x0 + w + 14}" y="${sy + sh / 2 + 4}" fill="${c.pandeoBad ? '#fca5a5' : '#94a3b8'}" font-size="11" class="mono">${mm(q.a)}-${mm(q.b)}</text>
+      `;
+    });
+
+    let drawersSvg = '';
+    if (c.drawers > 0) {
+      const dH = c.drawerH * scale;
+      for (let i = 0; i < c.drawers; i++) {
+        const dy = y0 + h - t - (i + 1) * dH;
+        drawersSvg += `
+          <rect x="${x0 + t + 2}" y="${dy + 2}" width="${Math.max(4, w - 2 * t - 4)}" height="${Math.max(6, dH - 4)}" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="${isXray ? '5 3' : 'none'}" />
+          <line x1="${x0 + w / 2 - 14}" y1="${dy + dH / 2}" x2="${x0 + w / 2 + 14}" y2="${dy + dH / 2}" stroke="#fcd34d" stroke-width="2.5" stroke-linecap="round" />
+        `;
+      }
+    }
+
+    let doorsSvg = '';
+    if (c.doors > 0 && !isXray) {
+      if (c.doors === 1) {
+        doorsSvg = `
+          <rect x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="${h - 4}" fill="rgba(15,23,42,0.28)" stroke="rgba(186,230,253,0.45)" stroke-width="1.4" stroke-dasharray="6 4" />
+          <circle cx="${x0 + w - 16}" cy="${y0 + h / 2}" r="4" fill="#f59e0b" />
+        `;
+      } else {
+        const dw = w / 2 - 3;
+        doorsSvg = `
+          <rect x="${x0 + 2}" y="${y0 + 2}" width="${dw}" height="${h - 4}" fill="rgba(15,23,42,0.28)" stroke="rgba(186,230,253,0.45)" stroke-width="1.4" stroke-dasharray="6 4" />
+          <rect x="${x0 + w / 2 + 1}" y="${y0 + 2}" width="${dw}" height="${h - 4}" fill="rgba(15,23,42,0.28)" stroke="rgba(186,230,253,0.45)" stroke-width="1.4" stroke-dasharray="6 4" />
+          <circle cx="${x0 + w / 2 - 12}" cy="${y0 + h / 2}" r="4" fill="#f59e0b" />
+          <circle cx="${x0 + w / 2 + 12}" cy="${y0 + h / 2}" r="4" fill="#f59e0b" />
+        `;
+      }
+    }
+
+    const rHandleX = x0 + w;
+    const tHandleY = y0;
+
+    return `
+      <svg id="hudSvg" viewBox="0 0 ${vw} ${vh}" data-scale="${scale}" role="img" aria-label="Vista HUD interactiva">
+        <defs>
+          <filter id="glowCyan" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="2.5" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+
+        <!-- Interior back glow -->
+        <rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fillMain}" stroke="rgba(56,189,248,0.25)" stroke-width="1" />
+
+        <!-- Laterals -->
+        <rect x="${x0}" y="${latY}" width="${t}" height="${Math.max(4, latH)}" fill="${fillAccent}" stroke="${stroke}" stroke-width="1.4" />
+        <rect x="${x0 + w - t}" y="${latY}" width="${t}" height="${Math.max(4, latH)}" fill="${fillAccent}" stroke="${stroke}" stroke-width="1.4" />
+
+        <!-- Shelves & Drawers -->
+        ${shelvesSvg}
+        ${drawersSvg}
+
+        <!-- Doors overlay -->
+        ${doorsSvg}
+
+        <!-- Clickable Ceiling -->
+        <g data-toggle="techo" style="cursor:pointer">
+          <rect x="${techoX}" y="${y0}" width="${Math.max(8, techoW)}" height="${t}" fill="${c.fT ? 'rgba(56,189,248,0.34)' : 'rgba(245,158,11,0.34)'}" stroke="${c.fT ? '#38bdf8' : '#f59e0b'}" stroke-width="1.8" />
+          <title>Clic para alternar Techo: Por fuera / Entre laterales</title>
+        </g>
+
+        <!-- Clickable Floor -->
+        <g data-toggle="piso" style="cursor:pointer">
+          <rect x="${pisoX}" y="${y0 + h - t}" width="${Math.max(8, pisoW)}" height="${t}" fill="${c.fP ? 'rgba(56,189,248,0.34)' : 'rgba(245,158,11,0.34)'}" stroke="${c.fP ? '#38bdf8' : '#f59e0b'}" stroke-width="1.8" />
+          <title>Clic para alternar Piso: Por fuera / Entre laterales</title>
+        </g>
+
+        <!-- Dimension Lines -->
+        <text x="${x0 + w / 2}" y="${y0 - 24}" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="700" class="mono">${Math.round(c.W)} mm · Techo: ${c.fT ? 'POR FUERA' : 'ENTRE LAT.'}</text>
+        <text x="${x0 + w / 2}" y="${y0 + h + 26}" text-anchor="middle" fill="#94a3b8" font-size="11" class="mono">Piso: ${c.fP ? 'POR FUERA' : 'ENTRE LAT.'} · clic en techo/piso para cambiar</text>
+        <text x="${x0 - 20}" y="${y0 + h / 2}" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="700" class="mono" transform="rotate(-90 ${x0 - 20} ${y0 + h / 2})">${Math.round(c.H)} mm</text>
+
+        <!-- Draggable Cyan Handles -->
+        <g data-handle="W" style="cursor:ew-resize" filter="url(#glowCyan)">
+          <line x1="${rHandleX + 10}" y1="${y0 + h / 2 - 22}" x2="${rHandleX + 10}" y2="${y0 + h / 2 + 22}" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" />
+          <circle cx="${rHandleX + 10}" cy="${y0 + h / 2}" r="7" fill="#050507" stroke="#38bdf8" stroke-width="2" />
+        </g>
+        <g data-handle="H" style="cursor:ns-resize" filter="url(#glowCyan)">
+          <line x1="${x0 + w / 2 - 22}" y1="${tHandleY - 10}" x2="${x0 + w / 2 + 22}" y2="${tHandleY - 10}" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" />
+          <circle cx="${x0 + w / 2}" cy="${tHandleY - 10}" r="7" fill="#050507" stroke="#38bdf8" stroke-width="2" />
+        </g>
+      </svg>
+    `;
+  }
+
+  function render3DHUD(c) {
+    const vw = 760, vh = 480;
+    const cx = vw / 2, cy = vh / 2;
+    const maxDim = Math.max(c.W, c.H, c.D, 1);
+    const s = 300 / maxDim;
+    const rx = (S.rotX * Math.PI) / 180;
+    const ry = (S.rotY * Math.PI) / 180;
+
+    const proj = (x, y, z) => {
+      // rotate Y
+      const x1 = x * Math.cos(ry) + z * Math.sin(ry);
+      const z1 = -x * Math.sin(ry) + z * Math.cos(ry);
+      // rotate X
+      const y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
+      const z2 = y * Math.sin(rx) + z1 * Math.cos(rx);
+      const persp = 800 / (800 + z2 * s);
+      return [cx + x1 * s * persp, cy - y2 * s * persp];
+    };
+
+    const hw = c.W / 2, hh = c.H / 2, hd = c.D / 2;
+    const boxEdge = (pts, stroke = '#38bdf8', sw = 1.6, dash = '') => {
+      const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      return edges.map(([a, b]) => `<line x1="${pts[a][0].toFixed(1)}" y1="${pts[a][1].toFixed(1)}" x2="${pts[b][0].toFixed(1)}" y2="${pts[b][1].toFixed(1)}" stroke="${stroke}" stroke-width="${sw}" ${dash ? `stroke-dasharray="${dash}"` : ''} />`).join('');
+    };
+
+    const outer = [
+      proj(-hw,-hh,-hd), proj(hw,-hh,-hd), proj(hw,hh,-hd), proj(-hw,hh,-hd),
+      proj(-hw,-hh, hd), proj(hw,-hh, hd), proj(hw,hh, hd), proj(-hw,hh, hd)
+    ];
+
+    let shelves3D = '';
+    c.marks.forEach(q => {
+      const y = -hh + c.T + q.a;
+      const p = [
+        proj(-hw + c.T, y, -hd + c.setback), proj(hw - c.T, y, -hd + c.setback),
+        proj(hw - c.T, y, hd), proj(-hw + c.T, y, hd)
+      ];
+      const col = c.pandeoBad ? '#ef4444' : '#38bdf8';
+      shelves3D += `<polygon points="${p.map(v => v.join(',')).join(' ')}" fill="${c.pandeoBad ? 'rgba(239,68,68,0.2)' : 'rgba(56,189,248,0.12)'}" stroke="${col}" stroke-width="1.2" />`;
+    });
+
+    return `
+      <svg id="hudSvg" data-mode="3d" viewBox="0 0 ${vw} ${vh}" role="img" aria-label="Vista 3D interactiva" style="cursor:grab">
+        ${shelves3D}
+        ${boxEdge(outer, '#38bdf8', 1.8)}
+        <text x="${vw / 2}" y="${vh - 18}" text-anchor="middle" fill="#94a3b8" font-size="12" class="mono">Arrastra para rotar 3D · X: ${Math.round(S.rotX)}° · Y: ${Math.round(S.rotY)}°</text>
+      </svg>
+    `;
+  }
+
+  function renderTapeGuide(c) {
+    const G = 52, B = 22, n = c.marks.length;
+    const h = Math.max(120, (n + 1) * G + n * B);
+    const base = h + 28;
+    let s = `
+      <rect x="40" y="10" width="210" height="18" fill="rgba(56,189,248,0.3)" stroke="#38bdf8" />
+      <text x="145" y="23" text-anchor="middle" fill="#e2e8f0" font-size="11" class="mono">Techo</text>
+      <rect x="40" y="${base}" width="210" height="18" fill="rgba(56,189,248,0.3)" stroke="#38bdf8" />
+      <text x="145" y="${base + 13}" text-anchor="middle" fill="#e2e8f0" font-size="10" class="mono">Piso (0 mm)</text>
+      <path d="M40 28V${base}M250 28V${base}" stroke="#475569" stroke-width="2" />
+    `;
+    c.marks.forEach((q, i) => {
+      const ya = base - ((i + 1) * G + i * B);
+      const yb = ya - B;
+      s += `
+        <rect x="40" y="${yb}" width="210" height="${B}" fill="rgba(245,158,11,0.18)" stroke="#f59e0b" />
+        <text x="145" y="${yb + 15}" text-anchor="middle" fill="#fcd34d" font-size="11" class="mono">Repisa ${q.n}</text>
+        <line x1="40" y1="${ya}" x2="262" y2="${ya}" stroke="#f43f5e" stroke-width="2" />
+        <line x1="40" y1="${yb}" x2="262" y2="${yb}" stroke="#38bdf8" stroke-width="2" />
+        <text x="268" y="${ya + 6}" fill="#fda4af" font-size="11" class="mono">${mm(q.a)}</text>
+        <text x="268" y="${yb + 2}" fill="#7dd3fc" font-size="11" class="mono">${mm(q.b)}</text>
+      `;
+    });
+    return `<svg viewBox="0 0 340 ${base + 28}" style="width:100%;max-height:420px;display:block">${s}</svg>`;
+  }
+
+  function renderSheetSVG(s, label) {
+    const col = {
+      'Lateral': '#1e3a5f', 'Techo': '#1e40af', 'Piso': '#1e40af',
+      'Repisa': '#0c4a6e', 'Puerta': '#3b2f1e', 'Frente cajón': '#451a03',
+      'Lateral cajón': '#334155', 'Frente/Tras. cajón': '#334155',
+      'Fondo MDF': '#1f2937', 'Fondo cajón MDF': '#1f2937'
+    };
+    let g = `<rect width="${s.SW}" height="${s.SH}" fill="#020617" stroke="#38bdf8" stroke-width="10"/>`;
+    s.pieces.forEach(p => {
+      const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      const v = p.h > p.w;
+      const fs = Math.min(72, Math.min(p.w, p.h) * 0.45, Math.max(p.w, p.h) / 11);
+      g += `
+        <rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="${col[p.nm] || '#1e293b'}" stroke="#7dd3fc" stroke-width="6"/>
+        <text x="${cx}" y="${cy + fs / 3}" text-anchor="middle" ${v ? `transform="rotate(-90 ${cx} ${cy})"` : ''} fill="#f8fafc" font-size="${fs}" class="mono">${esc(p.nm)} ${mm(p.L)}×${mm(p.A)}</text>
+      `;
+    });
+    const r = s.rest;
+    return `
+      <figure class="glass rounded-xl p-3 m-0">
+        <svg viewBox="0 0 ${s.SW} ${s.SH}" style="width:100%;height:auto;display:block">${g}</svg>
+        <figcaption class="mt-2 text-xs mono text-slate-300">
+          <span class="text-sky-400 font-bold">${label} ${s.n}</span> · ${s.SW}×${s.SH} mm · desperdicio <span class="text-amber-400">${s.waste}%</span>${r ? ` · retazo ${mm(r.w)}×${mm(r.h)} mm` : ''}
+        </figcaption>
+      </figure>
+    `;
+  }
+
+  /* =====================================================================
+   * 5. FORM HELPERS & TABS
+   * ===================================================================== */
+  const fNum = (label, key) => `
+    <label class="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 text-xs">
+      <span class="text-slate-300">${label}</span>
+      <input type="number" inputmode="decimal" data-k="${key}" value="${esc(S[key])}" class="w-24 text-right mono" />
+    </label>`;
+
+  const fText = (label, key) => `
+    <label class="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 text-xs">
+      <span class="text-slate-300">${label}</span>
+      <input type="text" data-k="${key}" value="${esc(S[key])}" class="w-40" />
+    </label>`;
+
+  const fSel = (label, key, opts) => `
+    <label class="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 text-xs">
+      <span class="text-slate-300">${label}</span>
+      <select data-k="${key}" class="w-36">
+        ${opts.map(([v, t]) => `<option value="${v}" ${String(S[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}
+      </select>
+    </label>`;
+
+  const fCheck = (label, key) => `
+    <label class="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 text-xs cursor-pointer">
+      <span class="text-slate-300">${label}</span>
+      <input type="checkbox" data-k="${key}" ${S[key] ? 'checked' : ''} />
+    </label>`;
+
+  const TABS = [
+    ['mueble', 'Mueble'],
+    ['marcas', 'Marcas de huincha'],
+    ['despiece', 'Despiece'],
+    ['corte', 'Plano de corte'],
+    ['presupuesto', 'Presupuesto y exportar']
+  ];
+
+  function renderBody(c) {
+    if (S.tab === 'mueble') {
+      return `
+        <div class="studio-split">
+          <aside class="studio-sidebar glass rounded-2xl p-4 ${S.sidebarCollapsed ? 'collapsed' : ''}">
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="text-sm font-semibold text-sky-400">Parámetros del módulo</h2>
+              <span class="mono text-[10px] text-slate-400">mm</span>
+            </div>
+            ${fNum('Ancho W (mm)', 'W')}
+            ${fNum('Alto H (mm)', 'H')}
+            ${fNum('Fondo D (mm)', 'D')}
+            ${fNum('Grosor melamina (mm)', 'T')}
+            ${fNum('Repisas (0–12)', 'N')}
+            ${fNum('Retiro repisa (mm)', 'setback')}
+            ${fSel('Puertas', 'doors', [[0,'Sin puertas'],[1,'1 puerta'],[2,'2 puertas']])}
+            ${fNum('Cajones (0–6)', 'drawers')}
+            ${c.drawers > 0 ? fNum('Alto cajón (mm)', 'drawerH') : ''}
+            ${fSel('Techo', 'techo', [['fuera','Por fuera'],['entre','Entre laterales']])}
+            ${fSel('Piso', 'piso', [['fuera','Por fuera'],['entre','Entre laterales']])}
+            ${fCheck('Incluir fondo MDF', 'mdfBack')}
+            <div class="mt-3 p-3 rounded-xl glass-soft mono text-xs space-y-1">
+              <div class="flex justify-between"><span class="text-slate-400">Lateral:</span><span class="text-sky-400">${mm(c.lat)} mm</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Vano interior:</span><span class="${c.pandeoBad ? 'text-red-400 font-bold' : 'text-emerald-400'}">${mm(c.inner)} mm</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Precio sugerido:</span><span class="text-amber-400 font-bold">${soles(c.precioFinal)}</span></div>
+            </div>
+          </aside>
+
+          <section class="studio-stage glass rounded-2xl p-3">
+            <div class="hud-svg-wrap" id="hudWrap">
+              ${renderHUD(c)}
+            </div>
+            ${c.pandeoBad ? `<div class="mt-2 px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-xs mono">⚠ ALERTA DE PANDEO: el vano de ${mm(c.inner)} mm supera el límite de ${num(S.lim)} mm.</div>` : ''}
+            <div class="mt-2 glass-soft rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
+              <div class="flex flex-wrap gap-1.5">
+                <button class="hud-btn px-2.5 py-1 rounded-lg text-[11px] mono ${S.viewMode === 'frontal' ? 'active' : ''}" data-view="frontal">Frontal</button>
+                <button class="hud-btn px-2.5 py-1 rounded-lg text-[11px] mono ${S.viewMode === '3d' ? 'active' : ''}" data-view="3d">3D</button>
+                <button class="hud-btn px-2.5 py-1 rounded-lg text-[11px] mono ${S.viewMode === 'xray' ? 'active' : ''}" data-view="xray">Rayos X</button>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button class="hud-btn px-2 py-1 rounded-lg text-[11px] mono" data-quick="rep-">− Rep</button>
+                <button class="hud-btn px-2 py-1 rounded-lg text-[11px] mono" data-quick="rep+">+ Rep</button>
+                <button class="amber-btn px-2 py-1 rounded-lg text-[11px] mono" data-quick="door">Puertas: ${c.doors}</button>
+                <button class="hud-btn px-2 py-1 rounded-lg text-[11px] mono" data-quick="caj-">− Caj</button>
+                <button class="amber-btn px-2 py-1 rounded-lg text-[11px] mono" data-quick="caj+">+ Caj</button>
+              </div>
+              <div class="mono text-xs text-sky-400 font-bold" id="readoutDim">
+                ${Math.round(c.W)} × ${Math.round(c.H)} × ${Math.round(c.D)} mm
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    if (S.tab === 'marcas') {
+      return `
+        <div class="studio-split">
+          <aside class="studio-sidebar glass rounded-2xl p-4 ${S.sidebarCollapsed ? 'collapsed' : ''}">
+            <h2 class="text-sm font-semibold text-sky-400 mb-2">Datos de huincha</h2>
+            ${fNum('Alto total H (mm)', 'H')}
+            ${fNum('Grosor melamina (mm)', 'T')}
+            ${fNum('Repisas', 'N')}
+            ${fNum('Cajones inferiores', 'drawers')}
+            <div class="mt-3 p-3 rounded-xl glass-soft mono text-xs space-y-1">
+              <div>Interior total: <span class="text-sky-400">${mm(c.altoInt)} mm</span></div>
+              ${c.drawers > 0 ? `<div>Zona cajones: <span class="text-amber-400">${mm(c.drawerTotalH)} mm</span></div>` : ''}
+              <div>Zona repisas: <span class="text-sky-400">${mm(c.shelfZoneH)} mm</span></div>
+              <div>Espacio libre: <span class="text-emerald-400 font-bold">${mm(c.gap)} mm</span></div>
+            </div>
+          </aside>
+          <section class="studio-stage glass rounded-2xl p-4 overflow-y-auto grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+            <div>
+              <h2 class="text-sm font-semibold text-sky-400 mb-2">Marcas desde la cara superior del piso</h2>
+              <table class="w-full text-sm mono">
+                <thead><tr class="text-left text-slate-400 border-b border-white/10"><th class="py-2 px-2">Repisa</th><th class="py-2 px-2">Trazo abajo</th><th class="py-2 px-2">Trazo arriba</th></tr></thead>
+                <tbody>
+                  ${c.marks.length ? c.marks.map(q => `<tr class="border-b border-white/5"><td class="py-2 px-2 text-sky-400">Repisa ${q.n}</td><td class="py-2 px-2 text-rose-300">${mm(q.a)} mm</td><td class="py-2 px-2 text-sky-300">${mm(q.b)} mm</td></tr>`).join('') : '<tr><td colspan="3" class="py-4 text-slate-400">Sin repisas configuradas.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+            <div class="glass-soft rounded-xl p-3">
+              ${renderTapeGuide(c)}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    if (S.tab === 'despiece') {
+      return `
+        <div class="studio-split">
+          <aside class="studio-sidebar glass rounded-2xl p-4 ${S.sidebarCollapsed ? 'collapsed' : ''}">
+            <h2 class="text-sm font-semibold text-sky-400 mb-2">Herrajes y pandeo</h2>
+            ${fNum('Límite pandeo (mm)', 'lim')}
+            ${fNum('Retiro repisas (mm)', 'setback')}
+            <div class="mt-3 p-3 rounded-xl glass-soft mono text-xs space-y-1.5">
+              <div class="flex justify-between"><span class="text-slate-400">Tapacanto:</span><span class="text-sky-400 font-bold">${mm(c.cantoMetros)} m</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Bisagras:</span><span class="text-amber-400 font-bold">${c.bisagras} und</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Correderas:</span><span class="text-amber-400 font-bold">${c.correderas} pares</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Tiradores:</span><span class="text-amber-400 font-bold">${c.tiradores} und</span></div>
+            </div>
+          </aside>
+          <section class="studio-stage glass rounded-2xl p-4 overflow-y-auto">
+            <h2 class="text-sm font-semibold text-sky-400 mb-2">Lista completa de piezas</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm mono">
+                <thead><tr class="text-left text-slate-400 border-b border-white/10"><th class="py-2 px-2">Pieza</th><th class="py-2 px-2">Cant.</th><th class="py-2 px-2">Medida (mm)</th><th class="py-2 px-2">Grosor</th><th class="py-2 px-2">Tapacanto</th></tr></thead>
+                <tbody>
+                  ${c.list.map(p => `<tr class="border-b border-white/5"><td class="py-2 px-2">${esc(p.nm)}</td><td class="py-2 px-2 text-sky-400">${p.q}</td><td class="py-2 px-2">${mm(p.L)} × ${mm(p.A)}</td><td class="py-2 px-2 text-slate-400">${p.g}</td><td class="py-2 px-2 text-amber-400">${p.tc}</td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    if (S.tab === 'corte') {
+      const bad = c.m.bad.concat(c.f.bad);
+      return `
+        <div class="studio-split">
+          <aside class="studio-sidebar glass rounded-2xl p-4 ${S.sidebarCollapsed ? 'collapsed' : ''}">
+            <h2 class="text-sm font-semibold text-sky-400 mb-2">Planchas y disco</h2>
+            ${fNum('Melamina largo (veta)', 'SW')}
+            ${fNum('Melamina ancho', 'SH')}
+            ${fNum('Disco (mm)', 'K')}
+            ${fCheck('Respetar veta', 'veta')}
+            ${fNum('MDF largo', 'MW')}
+            ${fNum('MDF ancho', 'MH')}
+            <div class="mt-3 p-3 rounded-xl glass-soft mono text-xs space-y-1">
+              <div>Melamina: <span class="text-sky-400 font-bold">${c.m.sheets.length} plancha(s)</span></div>
+              <div>MDF: <span class="text-sky-400 font-bold">${c.f.sheets.length} plancha(s)</span></div>
+              <div class="text-slate-400">Caché FIFO: ${packCache.size}/${PACK_CACHE_MAX}</div>
+            </div>
+          </aside>
+          <section class="studio-stage overflow-y-auto space-y-3">
+            ${bad.length ? `<div class="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs mono">⚠ No caben en la plancha: ${esc(bad.join(', '))}</div>` : ''}
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              ${c.m.sheets.map(s => renderSheetSVG(s, 'Melamina')).join('')}
+              ${c.f.sheets.map(s => renderSheetSVG(s, 'MDF')).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <section class="glass rounded-2xl p-4 lg:col-span-4">
+          <h2 class="text-sm font-semibold text-amber-400 mb-2">Tarifas en Soles (S/)</h2>
+          ${fNum('Plancha melamina (S/)', 'precioMel')}
+          ${fNum('Plancha MDF (S/)', 'precioMDF')}
+          ${fNum('Tapacanto / m (S/)', 'precioCanto')}
+          ${fNum('Bisagra und (S/)', 'precioBisagra')}
+          ${fNum('Par corredera (S/)', 'precioCorredera')}
+          ${fNum('Tirador und (S/)', 'precioTirador')}
+          ${fNum('Mano de obra (S/)', 'manoObra')}
+          ${fNum('Margen (%)', 'margenPct')}
+        </section>
+        <section class="glass rounded-2xl p-4 lg:col-span-4 space-y-3">
+          <h2 class="text-sm font-semibold text-sky-400">Resumen de cotización</h2>
+          <div class="grid grid-cols-2 gap-2 mono text-xs">
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Melamina (${c.m.sheets.length} pl.)</div><div class="text-base mt-1">${soles(c.costoMel)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">MDF (${c.f.sheets.length} pl.)</div><div class="text-base mt-1">${soles(c.costoMDF)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Tapacanto (${mm(c.cantoMetros)} m)</div><div class="text-base mt-1">${soles(c.costoCanto)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Bisagras (${c.bisagras} und)</div><div class="text-base mt-1">${soles(c.costoBisagras)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Correderas (${c.correderas} pares)</div><div class="text-base mt-1">${soles(c.costoCorr)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Tiradores (${c.tiradores} und)</div><div class="text-base mt-1">${soles(c.costoTir)}</div></div>
+            <div class="p-3 rounded-xl glass-soft"><div class="text-slate-400">Herrajes total</div><div class="text-base mt-1 text-amber-300">${soles(c.costoHerrajes)}</div></div>
+          </div>
+          <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-center justify-between">
+            <div class="mono text-[11px] text-amber-300">Mat: ${soles(c.subtotalMateriales)} + M.O.</div>
+            <div class="text-2xl font-bold text-amber-400 mono">${soles(c.precioFinal)}</div>
+          </div>
+        </section>
+        <section class="glass rounded-2xl p-4 lg:col-span-4 space-y-2">
+          <h2 class="text-sm font-semibold text-sky-400">Proyecto y exportación</h2>
+          ${fText('Cliente', 'cliente')}
+          ${fText('Proyecto', 'proyecto')}
+          ${fSel('Estado', 'estado', [['cotizado','Cotizado'],['aprobado','Aprobado'],['fabricacion','En fabricación'],['entregado','Entregado']])}
+          <textarea data-k="notas" rows="3" class="w-full" placeholder="Notas de taller...">${esc(S.notas)}</textarea>
+          <div class="flex flex-wrap gap-2 pt-1 no-print">
+            <button id="expXlsx" class="hud-btn active px-3 py-2 rounded-lg mono text-xs">⬇ Excel (.xlsx)</button>
+            <button id="btnReset" class="amber-btn px-3 py-2 rounded-lg mono text-xs">↺ Nuevo</button>
+          </div>
+          <div id="exportMsg" class="mono text-xs text-sky-400" role="status"></div>
+        </section>
+      </div>
+    `;
+  }
+
+  /* =====================================================================
+   * 6. STANDARD BROWSER .DOCX EXPORT (JSZip + Blob)
+   * ===================================================================== */
+  async function exportExcel() {
+    const c = compute();
+    const msg = document.getElementById('exportMsg');
+    if (typeof JSZip === 'undefined') {
+      if (msg) msg.textContent = 'JSZip no cargó. Verifica tu conexión a internet.';
+      return;
+    }
+    try {
+      /* Estilos (índices de cellXfs, ver STYLES_XML) */
+      const ST = { def: 0, title: 1, sub: 2, sec: 3, lbl: 4, inTxt: 5, money: 6, totMoney: 7, int: 8, hdr: 9,
+                   final: 10, lblBold: 11, dec2: 12, pct: 13, inMoney: 14, inInt: 15, totLbl: 16, totDec: 17,
+                   numC: 18, txtC: 19, pctC: 20 };
+      const LET = 'ABCDEFGH';
+      const r1 = (x) => Math.round(x * 10) / 10;
+      const put = (R, r, col, cell) => { (R[r] = R[r] || {})[col] = cell; };
+      const fillRow = (R, r, from, to, s) => { for (let k = LET.indexOf(from); k <= LET.indexOf(to); k++) put(R, r, LET[k], { v: '', s }); };
+      const sec = (R, r, text) => { put(R, r, 'A', { v: text, s: ST.sec }); fillRow(R, r, 'B', 'C', ST.sec); };
+      const line = (R, r, label, cell, note, ls) => {
+        put(R, r, 'A', { v: label, s: ls || ST.lbl });
+        put(R, r, 'B', cell);
+        put(R, r, 'C', note ? { v: note, s: ST.sub } : { v: '', s: ls || ST.lbl });
+      };
+
+      const pm = num(S.precioMel), pd = num(S.precioMDF), pc = num(S.precioCanto), pb = num(S.precioBisagra);
+      const pcr = num(S.precioCorredera), pt = num(S.precioTirador);
+      const mo = num(S.manoObra), mg = num(S.margenPct) / 100;
+      const bpp = c.H >= 1600 ? 4 : c.H >= 1000 ? 3 : 2;
+      const nMel = c.m.sheets.length, nMdf = c.f.sheets.length;
+      const rT = 5 + c.list.length + 1;            /* fila del total en Despiece */
+      const base = c.subtotalMateriales + mo;
+      const final = base * (1 + mg);
+
+      /* ---------- Hoja 1: Presupuesto ---------- */
+      const P = {};
+      put(P, 1, 'A', { v: 'SOLUTIONS CaDe · PRESUPUESTO', s: ST.title }); fillRow(P, 1, 'B', 'C', ST.title);
+      put(P, 2, 'A', { v: 'Precios en soles (S/) · azul = dato editable · negro = fórmula', s: ST.sub });
+
+      sec(P, 4, 'DATOS DEL PROYECTO');
+      line(P, 5, 'Cliente', { v: S.cliente || '', s: ST.inTxt }, 'Completar');
+      line(P, 6, 'Proyecto', { v: S.proyecto || '', s: ST.inTxt });
+      line(P, 7, 'Estado', { v: S.estado || '', s: ST.inTxt });
+      line(P, 8, 'Dimensiones (mm)', { v: `${c.W} × ${c.H} × ${c.D}`, s: ST.inTxt }, 'Ancho × alto × fondo');
+      line(P, 9, 'Grosor melamina (mm)', { v: c.T, s: ST.inInt });
+
+      sec(P, 11, 'TARIFAS (S/)');
+      line(P, 12, 'Plancha melamina', { v: pm, s: ST.inMoney }, 'Por plancha 2440 × 1830');
+      line(P, 13, 'Plancha MDF', { v: pd, s: ST.inMoney }, 'Por plancha 2440 × 1220');
+      line(P, 14, 'Tapacanto (S/ por metro)', { v: pc, s: ST.inMoney });
+      line(P, 15, 'Bisagra (S/ por unidad)', { v: pb, s: ST.inMoney });
+      line(P, 16, 'Corredera (S/ por par)', { v: pcr, s: ST.inMoney });
+      line(P, 17, 'Tirador (S/ por unidad)', { v: pt, s: ST.inMoney });
+      line(P, 18, 'Mano de obra', { v: mo, s: ST.inMoney });
+      line(P, 19, 'Margen de ganancia', { v: mg, s: ST.pct }, 'Porcentaje sobre el costo base');
+
+      sec(P, 21, 'CANTIDADES');
+      line(P, 22, 'Puertas', { v: c.doors, s: ST.inInt }, '0, 1 o 2');
+      line(P, 23, 'Bisagras por puerta', { v: bpp, s: ST.inInt }, '4 si alto ≥ 1600 mm · 3 si ≥ 1000 · 2 si menos');
+      line(P, 24, 'Cajones', { v: c.drawers, s: ST.inInt });
+      line(P, 25, 'Planchas de melamina', { v: nMel, s: ST.int }, 'Según plano de corte');
+      line(P, 26, 'Planchas de MDF', { v: nMdf, s: ST.int }, 'Según plano de corte');
+      line(P, 27, 'Tapacanto (metros)', { f: `Despiece!H${rT}`, v: c.cantoMetros, s: ST.dec2 }, 'Total de la hoja Despiece');
+      line(P, 28, 'Bisagras (unidades)', { f: 'B22*B23', v: c.bisagras, s: ST.int });
+      line(P, 29, 'Correderas (pares)', { f: 'B24', v: c.correderas, s: ST.int });
+      line(P, 30, 'Tiradores (unidades)', { f: 'B22+B24', v: c.tiradores, s: ST.int });
+
+      sec(P, 32, 'COSTOS DE MATERIALES (S/)');
+      line(P, 33, 'Melamina', { f: 'B25*B12', v: c.costoMel, s: ST.money });
+      line(P, 34, 'MDF', { f: 'B26*B13', v: c.costoMDF, s: ST.money });
+      line(P, 35, 'Tapacanto', { f: 'B27*B14', v: c.costoCanto, s: ST.money });
+      line(P, 36, 'Bisagras', { f: 'B28*B15', v: c.costoBisagras, s: ST.money });
+      line(P, 37, 'Correderas', { f: 'B29*B16', v: c.costoCorr, s: ST.money });
+      line(P, 38, 'Tiradores', { f: 'B30*B17', v: c.costoTir, s: ST.money });
+      line(P, 39, 'Subtotal herrajes', { f: 'SUM(B36:B38)', v: c.costoHerrajes, s: ST.totMoney }, 'Bisagras + correderas + tiradores', ST.totLbl);
+      line(P, 40, 'SUBTOTAL MATERIALES', { f: 'B33+B34+B35+B39', v: c.subtotalMateriales, s: ST.totMoney }, null, ST.totLbl);
+
+      sec(P, 42, 'PRECIO FINAL');
+      line(P, 43, 'Mano de obra', { f: 'B18', v: mo, s: ST.money });
+      line(P, 44, 'Costo base (materiales + mano de obra)', { f: 'B40+B43', v: base, s: ST.money });
+      line(P, 45, 'Margen de ganancia', { f: 'B44*B19', v: base * mg, s: ST.money });
+      put(P, 46, 'A', { v: 'PRECIO FINAL', s: ST.final });
+      put(P, 46, 'B', { f: 'B44*(1+B19)', v: final, s: ST.final });
+      put(P, 46, 'C', { v: '', s: ST.final });
+      put(P, 48, 'A', { v: 'Fórmula: (materiales + mano de obra) × (1 + margen). Mismo cálculo que la herramienta.', s: ST.sub });
+      put(P, 49, 'A', { v: 'Si cambian las dimensiones, la herramienta recalcula planchas y tapacanto.', s: ST.sub });
+
+      /* ---------- Hoja 2: Despiece ---------- */
+      const D2 = {};
+      put(D2, 1, 'A', { v: 'DESPIECE Y TAPACANTO', s: ST.title }); fillRow(D2, 1, 'B', 'H', ST.title);
+      put(D2, 2, 'A', { v: 'Medidas en mm · tapacanto total en metros lineales', s: ST.sub });
+      ['Pieza', 'Cant.', 'Largo (mm)', 'Ancho (mm)', 'Material', 'Tapacanto', 'Canto por pieza (mm)', 'Canto total (m)']
+        .forEach((h, j) => put(D2, 4, LET[j], { v: h, s: ST.hdr }));
+      c.list.forEach((p, i) => {
+        const r = 5 + i;
+        put(D2, r, 'A', { v: p.nm, s: ST.lbl });
+        put(D2, r, 'B', { v: p.q, s: ST.int });
+        put(D2, r, 'C', { v: r1(p.L), s: ST.numC });
+        put(D2, r, 'D', { v: r1(p.A), s: ST.numC });
+        put(D2, r, 'E', { v: p.g === 'MDF' ? 'MDF' : `Melamina ${c.T} mm`, s: ST.lbl });
+        put(D2, r, 'F', { v: p.tc, s: ST.lbl });
+        put(D2, r, 'G', { v: r1(p.cm), s: ST.numC });
+        put(D2, r, 'H', { f: `B${r}*G${r}/1000`, v: p.q * p.cm / 1000, s: ST.dec2 });
+      });
+      const lastD = 5 + c.list.length - 1;
+      put(D2, rT, 'A', { v: 'TOTAL TAPACANTO (m)', s: ST.totLbl });
+      fillRow(D2, rT, 'B', 'G', ST.totLbl);
+      put(D2, rT, 'H', { f: `SUM(H5:H${lastD})`, v: c.cantoMetros, s: ST.totDec });
+      put(D2, rT + 2, 'A', { v: 'El fondo MDF no lleva tapacanto. Las puertas llevan tapacanto en los 4 lados.', s: ST.sub });
+
+      /* ---------- Hoja 3: Planchas ---------- */
+      const PL = {};
+      put(PL, 1, 'A', { v: 'PLANCHAS Y PLANO DE CORTE', s: ST.title }); fillRow(PL, 1, 'B', 'G', ST.title);
+      put(PL, 2, 'A', { v: 'Cantidad de planchas y posición de cada pieza (mm), según el algoritmo de corte', s: ST.sub });
+      ['Material', 'Planchas', 'Medida (mm)', 'Desperdicio prom.'].forEach((h, j) => put(PL, 4, LET[j], { v: h, s: ST.hdr }));
+      const avgWaste = (arr) => arr.length ? arr.reduce((t, s) => t + s.waste, 0) / arr.length / 100 : 0;
+      put(PL, 5, 'A', { v: 'Melamina 18 mm', s: ST.lbl });
+      put(PL, 5, 'B', { v: nMel, s: ST.int });
+      put(PL, 5, 'C', { v: '2440 × 1830', s: ST.txtC });
+      put(PL, 5, 'D', { v: avgWaste(c.m.sheets), s: ST.pctC });
+      put(PL, 6, 'A', { v: 'MDF', s: ST.lbl });
+      put(PL, 6, 'B', { v: nMdf, s: ST.int });
+      put(PL, 6, 'C', { v: '2440 × 1220', s: ST.txtC });
+      put(PL, 6, 'D', { v: avgWaste(c.f.sheets), s: ST.pctC });
+      ['Plancha', 'Material', 'Pieza', 'Ancho (mm)', 'Alto (mm)', 'Pos. X (mm)', 'Pos. Y (mm)']
+        .forEach((h, j) => put(PL, 8, LET[j], { v: h, s: ST.hdr }));
+      let pr = 9;
+      [[c.m.sheets, 'Melamina'], [c.f.sheets, 'MDF']].forEach(([lst, mat]) => {
+        lst.forEach((s) => {
+          s.pieces.forEach((q) => {
+            put(PL, pr, 'A', { v: `${mat} ${s.n}`, s: ST.txtC });
+            put(PL, pr, 'B', { v: mat, s: ST.lbl });
+            put(PL, pr, 'C', { v: q.nm, s: ST.lbl });
+            put(PL, pr, 'D', { v: r1(q.w), s: ST.numC });
+            put(PL, pr, 'E', { v: r1(q.h), s: ST.numC });
+            put(PL, pr, 'F', { v: r1(q.x), s: ST.numC });
+            put(PL, pr, 'G', { v: r1(q.y), s: ST.numC });
+            pr++;
+          });
+        });
+      });
+
+      /* ---------- Serialización XLSX ---------- */
+      const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+      const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+      const cellXml = (ref, cell) => {
+        const s = cell.s || 0;
+        if (cell.f !== undefined) return `<c r="${ref}" s="${s}"><f>${esc(cell.f)}</f>${cell.v !== undefined ? `<v>${cell.v}</v>` : ''}</c>`;
+        if (typeof cell.v === 'number') return `<c r="${ref}" s="${s}"><v>${cell.v}</v></c>`;
+        if (!cell.v) return `<c r="${ref}" s="${s}"/>`;
+        return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(String(cell.v))}</t></is></c>`;
+      };
+      const sheetXml = (R, cols, merges, heights) => {
+        const rows = Object.keys(R).map(Number).sort((a, b) => a - b).map((r) => {
+          const ht = heights[r] ? ` ht="${heights[r]}" customHeight="1"` : '';
+          const cells = LET.split('').filter((L) => R[r][L]).map((L) => cellXml(L + r, R[r][L])).join('');
+          return `<row r="${r}"${ht}>${cells}</row>`;
+        }).join('');
+        const mc = `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`;
+        const colsXml = cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+        return `${X}<worksheet xmlns="${NS}"><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${colsXml}</cols><sheetData>${rows}</sheetData>${mc}<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>`;
+      };
+
+      const STYLES_XML = X + `<styleSheet xmlns="${NS}">` +
+        `<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;S/ &quot;#,##0.00"/></numFmts>` +
+        `<fonts count="7">` +
+          `<font><sz val="10"/><color rgb="FF000000"/><name val="Arial"/></font>` +
+          `<font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>` +
+          `<font><i/><sz val="9"/><color rgb="FF64748B"/><name val="Arial"/></font>` +
+          `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>` +
+          `<font><sz val="10"/><color rgb="FF0000FF"/><name val="Arial"/></font>` +
+          `<font><b/><sz val="10"/><color rgb="FF000000"/><name val="Arial"/></font>` +
+          `<font><b/><sz val="12"/><color rgb="FF000000"/><name val="Arial"/></font>` +
+        `</fonts>` +
+        `<fills count="6">` +
+          `<fill><patternFill patternType="none"/></fill>` +
+          `<fill><patternFill patternType="gray125"/></fill>` +
+          `<fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/><bgColor indexed="64"/></patternFill></fill>` +
+          `<fill><patternFill patternType="solid"><fgColor rgb="FF1E3A5F"/><bgColor indexed="64"/></patternFill></fill>` +
+          `<fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/><bgColor indexed="64"/></patternFill></fill>` +
+          `<fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill>` +
+        `</fills>` +
+        `<borders count="3">` +
+          `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+          `<border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>` +
+          `<border><left/><right/><top style="thin"><color rgb="FF0F172A"/></top><bottom/><diagonal/></border>` +
+        `</borders>` +
+        `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+        `<cellXfs count="21">` +
+          `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+          `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" indent="1"/></xf>` +
+          `<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
+          `<xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+          `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+          `<xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left"/></xf>` +
+          `<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>` +
+          `<xf numFmtId="164" fontId="5" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>` +
+          `<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>` +
+          `<xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
+          `<xf numFmtId="164" fontId="6" fillId="5" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+          `<xf numFmtId="0" fontId="5" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>` +
+          `<xf numFmtId="2" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>` +
+          `<xf numFmtId="9" fontId="4" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>` +
+          `<xf numFmtId="164" fontId="4" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>` +
+          `<xf numFmtId="1" fontId="4" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>` +
+          `<xf numFmtId="0" fontId="5" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1"/>` +
+          `<xf numFmtId="2" fontId="5" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>` +
+          `<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>` +
+          `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>` +
+          `<xf numFmtId="9" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>` +
+        `</cellXfs>` +
+        `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+        `</styleSheet>`;
+
+      const sheetRel = (n) => `<Relationship Id="rId${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/>`;
+      const ct = (n) => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`;
+      const z = new JSZip();
+      z.file('[Content_Types].xml', X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + ct(1) + ct(2) + ct(3) + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+      z.file('_rels/.rels', X + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+      z.file('xl/workbook.xml', X + `<workbook xmlns="${NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="Presupuesto" sheetId="1" r:id="rId1"/><sheet name="Despiece" sheetId="2" r:id="rId2"/><sheet name="Planchas" sheetId="3" r:id="rId3"/></sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`);
+      z.file('xl/_rels/workbook.xml.rels', X + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetRel(1)}${sheetRel(2)}${sheetRel(3)}<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+      z.file('xl/styles.xml', STYLES_XML);
+      z.file('xl/worksheets/sheet1.xml', sheetXml(P, [36, 20, 46], ['A1:C1', 'A2:C2'], { 1: 34, 46: 26 }));
+      z.file('xl/worksheets/sheet2.xml', sheetXml(D2, [18, 9, 13, 13, 18, 22, 20, 16], ['A1:H1', 'A2:H2'], { 1: 34, 4: 30 }));
+      z.file('xl/worksheets/sheet3.xml', sheetXml(PL, [16, 14, 16, 20, 20, 14, 14], ['A1:G1', 'A2:G2'], { 1: 34, 4: 30, 8: 30 }));
+
+      const blob = await z.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const filename = `presupuesto-solutions-cade-${Math.round(c.W)}x${Math.round(c.H)}.xlsx`;
+      /* En páginas publicadas la descarga va por el permiso 'downloads' */
+      const DL = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+      if (DL) {
+        await DL.save({ filename, data: blob });
+        if (msg) msg.textContent = '✓ Excel listo para guardar.';
+      } else {
+        /* Fuera de claude.ai (p. ej. GitHub Pages): descarga normal del navegador */
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        if (msg) msg.textContent = '✓ Archivo .xlsx descargado.';
+      }
+    } catch (err) {
+      if (msg) msg.textContent = err && err.code === 'declined' ? 'Descarga cancelada.' : 'No se pudo generar el Excel.';
+    }
+  }
+
+  /* =====================================================================
+   * 7. RENDER & INTERACTIVE DRAG HANDLES
+   * ===================================================================== */
+  const app = document.getElementById('app');
+  let dragState = null;
+  let resetArmed = false;
+
+  function render() {
+    const c = compute();
+    app.innerHTML = `
+      <header class="studio-header glass border-x-0 border-t-0 no-print">
+        <div class="flex items-center gap-2 shrink-0">
+          <svg width="28" height="28" viewBox="0 0 32 32" aria-label="Logo Solutions CaDe" role="img" class="shrink-0"><defs><linearGradient id="scLg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#f59e0b"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="rgba(56,189,248,0.08)" stroke="url(#scLg)" stroke-width="1.2"/><path d="M16 6 L25 11 L25 21 L16 26 L7 21 L7 11 Z" fill="none" stroke="url(#scLg)" stroke-width="1.6" stroke-linejoin="round"/><path d="M7 11 L16 16 L25 11 M16 16 L16 26" fill="none" stroke="#7dd3fc" stroke-width="1.2"/><line x1="10" y1="20" x2="22" y2="20" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span class="font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap">Solutions <span class="text-sky-400">CaDe</span></span>
+        </div>
+        <nav class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          ${TABS.map(([k, l]) => `<button class="hud-btn px-2.5 py-1 rounded-full text-[11px] mono whitespace-nowrap ${S.tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('')}
+        </nav>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${S.tab !== 'presupuesto' ? `<button id="btnCollapse" class="hud-btn px-2.5 py-1 rounded-lg text-[11px] mono whitespace-nowrap">${S.sidebarCollapsed ? '▶ Panel' : '◀ Colapsar'}</button>` : ''}
+        </div>
+      </header>
+      <main class="studio-main">
+        ${renderBody(c)}
+      </main>
+    `;
+    bindSvgDrag();
+  }
+
+  function bindSvgDrag() {
+    const svg = document.getElementById('hudSvg');
+    if (!svg) return;
+
+    svg.addEventListener('pointerdown', (e) => {
+      const toggle = e.target.closest('[data-toggle]');
+      if (toggle) {
+        const k = toggle.dataset.toggle;
+        S[k] = S[k] === 'fuera' ? 'entre' : 'fuera';
+        save();
+        render();
+        return;
+      }
+
+      const handle = e.target.closest('[data-handle]');
+      if (handle) {
+        dragState = {
+          type: handle.dataset.handle,
+          startX: e.clientX,
+          startY: e.clientY,
+          startVal: handle.dataset.handle === 'W' ? num(S.W) : num(S.H),
+          scale: parseFloat(svg.dataset.scale) || 0.2
+        };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      if (svg.dataset.mode === '3d') {
+        dragState = {
+          type: '3d',
+          startX: e.clientX,
+          startY: e.clientY,
+          startRotX: S.rotX,
+          startRotY: S.rotY
+        };
+        svg.setPointerCapture(e.pointerId);
+      }
+    });
+
+    svg.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      if (dragState.type === 'W') {
+        const dx = (e.clientX - dragState.startX) / dragState.scale;
+        S.W = clamp(Math.round((dragState.startVal + dx * 2) / 5) * 5, 250, 2400);
+        const wrap = document.getElementById('hudWrap');
+        const c = compute();
+        if (wrap) wrap.innerHTML = renderHUD(c);
+        const ro = document.getElementById('readoutDim');
+        if (ro) ro.textContent = `${Math.round(c.W)} × ${Math.round(c.H)} × ${Math.round(c.D)} mm`;
+        bindSvgDrag();
+      } else if (dragState.type === 'H') {
+        const dy = (dragState.startY - e.clientY) / dragState.scale;
+        S.H = clamp(Math.round((dragState.startVal + dy * 2) / 5) * 5, 300, 2600);
+        const wrap = document.getElementById('hudWrap');
+        const c = compute();
+        if (wrap) wrap.innerHTML = renderHUD(c);
+        const ro = document.getElementById('readoutDim');
+        if (ro) ro.textContent = `${Math.round(c.W)} × ${Math.round(c.H)} × ${Math.round(c.D)} mm`;
+        bindSvgDrag();
+      } else if (dragState.type === '3d') {
+        S.rotY = dragState.startRotY + (e.clientX - dragState.startX) * 0.45;
+        S.rotX = clamp(dragState.startRotX + (e.clientY - dragState.startY) * 0.35, -60, 60);
+        const wrap = document.getElementById('hudWrap');
+        if (wrap) wrap.innerHTML = render3DHUD(compute());
+        bindSvgDrag();
+      }
+    });
+
+    const endDrag = () => {
+      if (!dragState) return;
+      dragState = null;
+      save();
+      render();
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+  }
+
+  let inputTimer;
+  app.addEventListener('input', (e) => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    S[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    save();
+    clearTimeout(inputTimer);
+    inputTimer = setTimeout(render, 180);
+  });
+
+  app.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.tab) { S.tab = btn.dataset.tab; resetArmed = false; save(); render(); return; }
+    if (btn.dataset.view) { S.viewMode = btn.dataset.view; save(); render(); return; }
+    if (btn.dataset.quick) {
+      const q = btn.dataset.quick;
+      if (q === 'rep+') S.N = clamp(num(S.N) + 1, 0, 12);
+      if (q === 'rep-') S.N = clamp(num(S.N) - 1, 0, 12);
+      if (q === 'door') S.doors = (num(S.doors) + 1) % 3;
+      if (q === 'caj+') S.drawers = clamp(num(S.drawers) + 1, 0, 6);
+      if (q === 'caj-') S.drawers = clamp(num(S.drawers) - 1, 0, 6);
+      save(); render(); return;
+    }
+    if (btn.id === 'btnCollapse') { S.sidebarCollapsed = !S.sidebarCollapsed; save(); render(); return; }
+    if (btn.id === 'expXlsx') { exportExcel(); return; }
+    if (btn.id === 'btnReset') {
+      if (!resetArmed) { resetArmed = true; btn.textContent = '¿Seguro? Toca otra vez'; return; }
+      resetArmed = false;
+      S = { ...DEF };
+      save();
+      render();
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', render);
+  } else {
+    render();
+  }
+})();
+</script>
+</body>
+</html>
